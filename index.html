@@ -1422,7 +1422,8 @@ function buildRecords(sh) {
   const M = sh.map, mu = (c) => Number(sh.mult[c] || 1);
   for (let r = sh.off + g.dataStart; r < rows.length; r++) {
     const row = rows[r] || []; if (row.every(isEmpty)) continue;
-    if (sh.statusCol !== undefined && /취소|환불/.test(String(row[sh.statusCol] ?? ''))) continue;   // 취소·환불 줄은 번 돈에서 뺀다
+    // 취소·환불 줄은 번 돈에서 뺀다. 단 '부분 취소'는 남은 금액이 팔린 것이라 넣고, 금액이 음수인 취소 줄은 앞의 완료 줄을 상쇄하는 줄이라 넣는다
+    if (sh.statusCol !== undefined) { const stt = String(row[sh.statusCol] ?? ''); if (/취소|환불/.test(stt) && !/부분/.test(stt) && !((M.earn !== undefined ? numOf(row[M.earn]) : null) < 0)) continue; }
     const IC = sh.itemCols || [];
     let e = M.earn !== undefined ? numOf(row[M.earn]) : null; const c = M.cost !== undefined ? numOf(row[M.cost]) : null;
     if (M.earn === undefined && IC.length) { const xs = IC.map((k) => numOf(row[k])).filter((x) => x !== null); e = xs.length ? xs.reduce((a, b) => a + b, 0) : null; }

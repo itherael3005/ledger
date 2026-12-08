@@ -1750,6 +1750,53 @@ function viewUpload() {
   <details class="small"><summary>다른 기기에서 쓰던 설정 불러오기</summary><label class="btn2">설정 파일(.json) 고르기<input id="impjson" type="file" accept=".json,application/json"></label></details>
   ${S.sheets.length ? '<button class="cancel" data-act="reupload">처음부터 다시 올리기</button>' : ''}`;
 }
+function roleSelect(sh, c, cur) {
+  return `<select data-act="role" data-sheet="${sh.id}" data-col="${c}">${ROLES.map(([k, t]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+}
+function multUi(sh, c) {
+  const m = Number(sh.mult[c] || 1), preset = [1, 1000, 10000].includes(m) && !(sh.cust && sh.cust[c]);
+  return `<div class="mult">단위 <select data-act="mult" data-sheet="${sh.id}" data-col="${c}"><option value="1" ${preset && m === 1 ? 'selected' : ''}>원</option><option value="1000" ${preset && m === 1000 ? 'selected' : ''}>천원</option><option value="10000" ${preset && m === 10000 ? 'selected' : ''}>만원</option><option value="x" ${!preset ? 'selected' : ''}>직접(곱할 수)</option></select>${!preset ? `<input type="number" step="any" value="${m}" data-act="multnum" data-sheet="${sh.id}" data-col="${c}">` : ''}</div>`;
+}
+function sampleVals(sh, c) {
+  const out = []; const seen = new Set();
+  for (let r = sh.off + sh.g.dataStart; r < sh.rows.length && out.length < 3; r++) { const v = sh.rows[r]?.[c]; if (isEmpty(v)) continue; const isD = sh.map.date === c || sh.map.recvDate === c; const t = typeof v === 'number' ? (isD && !sh.dayOnly && ymd(v) ? ymd(v) : v.toLocaleString('ko-KR')) : String(v).replace(/\s+/g, ' ').slice(0, 14); if (seen.has(t)) continue; seen.add(t); out.push(t); }
+  return out;
+}
+// 가로 달력의 묶음 제목(예: '푸드 재료비')마다 든 돈이 어느 품목에 붙는지: 짐작은 묶음 제목에 품목 이름이 들어 있으면 그 품목, 아니면 공통
+function calSecUi(sh) {
+  if (sh.role !== 'cost') return '';
+  const secs = [...new Set(buildRecords(sh).recs.map((r) => r.sec).filter(Boolean))];
+  if (!secs.length) return '';
+  const known = knownItems(allRecords().recs);
+  return `<div class="small">줄 묶음마다 든 돈이 붙는 곳:</div>` + secs.map((sc) => {
+    const auto = known.filter((n) => n.length >= 2 && sc.includes(n)).sort((a, b) => b.length - a.length)[0] || '';
+    const cur = (sh.secMap || {})[sc] || '';
+    return `<label class="fld">${esc(sc)} → <select data-act="sec" data-sheet="${sh.id}" data-sec="${esc(sc)}"><option value="" ${!cur ? 'selected' : ''}>${auto ? `짐작: ${esc(auto)}에 직접` : '짐작: 공통'}</option><option value="*" ${cur === '*' ? 'selected' : ''}>공통으로 든 돈</option>${known.map((n) => `<option value="${esc(n)}" ${cur === n ? 'selected' : ''}>${esc(n)}에 직접</option>`).join('')}</select></label>`;
+  }).join('');
+}
+function sheetCard(sh) {
+  if (sh.kind === 'pack') return packCard(sh);
+  const g = sh.g;
+  let body = '';
+  if (sh.kind === 'calendar') {
+    body = `<p class="read">한 칸 = 하루, 줄 = 거래처/항목으로 읽었습니다. (1~${g.calendar.dayCols.length}일 머리: ${sh.off + g.headerRow + 1}번째 줄)</p>
+      <label class="fld">이 시트의 숫자는 <select data-act="calrole" data-sheet="${sh.id}"><option value="" ${!sh.role ? 'selected' : ''}>고르세요</option><option value="earn" ${sh.role === 'earn' ? 'selected' : ''}>번 돈</option><option value="cost" ${sh.role === 'cost' ? 'selected' : ''}>든 돈</option></select></label>
+      <label class="fld">몇 년 몇 월 자료입니까 <input type="month" data-act="ym" data-sheet="${sh.id}" value="${esc(sh.ym)}"></label>${calSecUi(sh)}`;
+  } else if (sh.kind === 'vertical') {
+    const w = Math.max(...sh.rows.slice(sh.off).map((r) => r.length), 0);
+    const roleOf = (c) => Object.keys(sh.map).find((k) => sh.map[k] === c) || ((sh.itemCols || []).includes(c) ? 'itemEarn' : '');
+    const cols = []; for (let c = 0; c < w; c++) { const nm = colName(sh, c); const sv = sampleVals(sh, c); if (!sv.length && nm === '(이름 없음)') continue; cols.push({ c, nm, sv, role: roleOf(c) }); }
+    const mapped = cols.filter((x) => x.role || sh.guessRoleCols?.has(x.c)), rest = cols.filter((x) => !mapped.includes(x));
+    const costTo = costToOf(sh);
+    const costToUi = sh.map.cost !== undefined ? `<label class="fld">이 시트의 '든 돈'은 <select data-act="costto" data-sheet="${sh.id}"><option value="direct" ${costTo === 'direct' ? 'selected' : ''}>품목에 직접 붙는 돈(원가·재료비)</option><option value="common" ${costTo === 'common' ? 'selected' : ''}>공통으로 드는 돈(임대료·인건비 같은)</option></select></label>` : '';
+    const rowHtml = (x) => `<div class="col ${x.role ? 'on' : ''}"><div class="cn">${esc(x.nm)}</div><div class="sv">${x.sv.map(esc).join(' · ') || '(빈 칸)'}</div><div class="cr">이 칸이 ${roleSelect(sh, x.c, x.role)}</div>${['earn', 'cost', 'recvAmt'].includes(x.role) ? multUi(sh, x.c) : ''}</div>`;
+    body = `<p class="read">한 줄 = 한 건(또는 하루)로 읽었습니다. 제목 줄: <input class="hn" type="number" min="1" data-act="hdr" data-sheet="${sh.id}" value="${sh.off + g.headerRow + 1}">번째 줄</p>
+      ${sh.dayOnly ? `<label class="fld">날짜 칸에 '일' 숫자만 있습니다. 몇 년 몇 월 자료입니까 <input type="month" data-act="ym" data-sheet="${sh.id}" value="${esc(sh.ym)}"></label>` : ''}
+      ${mapped.map(rowHtml).join('') || '<p class="small">짚은 칸이 없습니다. 아래에서 고르세요.</p>'}${costToUi}
+      <details ${S.showOther[sh.id] || !mapped.length ? 'open' : ''} data-act="other" data-sheet="${sh.id}"><summary>다른 칸 ${rest.length}개 보기 (맞는 것이 여기 있으면 골라 주세요)</summary>${rest.map(rowHtml).join('')}</details>`;
+  } else body = `<p class="small">한 줄이 한 건인 표가 아니라 요약 보고서로 보여 쓰지 않습니다.</p>`;
+  return `<div class="card"><label class="use"><input type="checkbox" data-act="use" data-sheet="${sh.id}" ${sh.use ? 'checked' : ''}> <b>${esc(sh.name)}</b> <span class="small">(${esc(fileLabel(sh))})</span></label>${sh.use || sh.kind === 'summary' ? '' : '<p class="small">쓰지 않는 시트입니다. 쓰려면 체크하세요.</p>'}${sh.use || sh.kind !== 'summary' ? body : body}</div>`;
+}
 function viewMap() {
   const ledgers = S.sheets.filter((s) => s.kind !== 'summary'), others = S.sheets.filter((s) => s.kind === 'summary');
   const A = allRecords();
